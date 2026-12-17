@@ -75,9 +75,11 @@ type snapshotCollector struct {
 
 func newSnapshotCollector() *snapshotCollector {
 	d := func(subsystem, name, help string, labels ...string) *prometheus.Desc {
-		return prometheus.NewDesc(prometheus.BuildFQName(namespace, subsystem, name), help, labels, nil)
+		qualified := prometheus.BuildFQName(namespace, subsystem, name)
+		desc := prometheus.NewDesc(qualified, help, labels, nil)
+		return desc
 	}
-	return &snapshotCollector{
+	collector := &snapshotCollector{
 		totalReports:      d("dmarc", "reports_total", "Total number of DMARC reports in database"),
 		totalMessages:     d("dmarc", "messages_total", "Total number of messages across all DMARC reports"),
 		compliantMessages: d("dmarc", "compliant_messages_total", "Total number of DMARC-compliant messages"),
@@ -111,6 +113,7 @@ func newSnapshotCollector() *snapshotCollector {
 		tlsFailuresByType: d("tlsrpt", "failed_sessions_by_type",
 			"Failed TLS sessions by RFC 8460 result type; unknown types are other", "result_type"),
 	}
+	return collector
 }
 
 func (c *snapshotCollector) set(s Snapshot) {
@@ -198,8 +201,11 @@ func capDomains(in []DomainSnapshot) []DomainSnapshot {
 		return in
 	}
 	sorted := append([]DomainSnapshot(nil), in...)
-	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].Messages > sorted[j].Messages })
-	out := sorted[:MaxLabelValues-1:MaxLabelValues-1]
+	sort.SliceStable(sorted, func(i, j int) bool {
+		more := sorted[i].Messages > sorted[j].Messages
+		return more
+	})
+	out := sorted[: MaxLabelValues-1 : MaxLabelValues-1]
 	other := DomainSnapshot{Domain: OtherLabel}
 	for _, d := range sorted[MaxLabelValues-1:] {
 		other.Messages += d.Messages
@@ -210,7 +216,8 @@ func capDomains(in []DomainSnapshot) []DomainSnapshot {
 		other.LastUnaligned = max(other.LastUnaligned, d.LastUnaligned)
 		other.LastUnauthenticated = max(other.LastUnauthenticated, d.LastUnauthenticated)
 	}
-	return append(out, other)
+	out = append(out, other)
+	return out
 }
 
 func capTLSDomains(in []TLSDomainSnapshot) []TLSDomainSnapshot {
@@ -219,9 +226,12 @@ func capTLSDomains(in []TLSDomainSnapshot) []TLSDomainSnapshot {
 	}
 	sorted := append([]TLSDomainSnapshot(nil), in...)
 	sort.SliceStable(sorted, func(i, j int) bool {
-		return sorted[i].Successful+sorted[i].Failed > sorted[j].Successful+sorted[j].Failed
+		left := sorted[i].Successful + sorted[i].Failed
+		right := sorted[j].Successful + sorted[j].Failed
+		more := left > right
+		return more
 	})
-	out := sorted[:MaxLabelValues-1:MaxLabelValues-1]
+	out := sorted[: MaxLabelValues-1 : MaxLabelValues-1]
 	other := TLSDomainSnapshot{Domain: OtherLabel}
 	for _, d := range sorted[MaxLabelValues-1:] {
 		other.Successful += d.Successful
@@ -229,7 +239,8 @@ func capTLSDomains(in []TLSDomainSnapshot) []TLSDomainSnapshot {
 		other.LastReport = max(other.LastReport, d.LastReport)
 		other.LastFailure = max(other.LastFailure, d.LastFailure)
 	}
-	return append(out, other)
+	out = append(out, other)
+	return out
 }
 
 func capCounts(in map[string]int) map[string]int {
@@ -244,7 +255,14 @@ func capCounts(in map[string]int) map[string]int {
 	for k, v := range in {
 		all = append(all, kv{k, v})
 	}
-	sort.Slice(all, func(i, j int) bool { return all[i].v > all[j].v || (all[i].v == all[j].v && all[i].k < all[j].k) })
+	sort.Slice(all, func(i, j int) bool {
+		if all[i].v == all[j].v {
+			first := all[i].k < all[j].k
+			return first
+		}
+		more := all[i].v > all[j].v
+		return more
+	})
 	out := make(map[string]int, MaxLabelValues)
 	for i, e := range all {
 		if i < MaxLabelValues-1 {
