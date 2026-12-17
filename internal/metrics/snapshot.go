@@ -38,14 +38,15 @@ type Snapshot struct {
 
 // DomainSnapshot is one DMARC policy domain.
 type DomainSnapshot struct {
-	Domain                  string
-	Messages                int
-	CompliantMessages       int
-	UnalignedMessages       int
-	UnauthenticatedMessages int
-	LastReport              int64
-	LastUnaligned           int64
-	LastUnauthenticated     int64
+	Domain                     string
+	Messages                   int
+	CompliantMessages          int
+	UnalignedMessages          int
+	UnauthenticatedMessages    int
+	LastReport                 int64
+	LastUnaligned              int64
+	LastUnauthenticated        int64
+	ConsecutiveCleanReportDays int
 }
 
 // TLSDomainSnapshot is one TLS-RPT policy domain.
@@ -68,7 +69,7 @@ type snapshotCollector struct {
 
 	messagesByDomain, complianceByDomain, reportsByOrg, messagesByDisposition, spfResults, dkimResults *prometheus.Desc
 
-	messagesByClass, lastReport, lastUnaligned, lastUnauthenticated *prometheus.Desc
+	messagesByClass, lastReport, lastUnaligned, lastUnauthenticated, cleanReportDays *prometheus.Desc
 
 	tlsSessions, tlsLastReport, tlsLastFailure, tlsFailuresByType *prometheus.Desc
 }
@@ -104,6 +105,9 @@ func newSnapshotCollector() *snapshotCollector {
 		lastUnauthenticated: d("dmarc", "last_unauthenticated_timestamp_seconds",
 			"End of the newest DMARC report with an unauthenticated record for the domain, Unix seconds, 0 for none", "domain"),
 
+		cleanReportDays: d("dmarc", "consecutive_clean_report_days",
+			"Consecutive full daily reports with aligned mail only, ending at the newest report and capped at 90 days", "domain"),
+
 		tlsSessions: d("tlsrpt", "sessions",
 			"TLS sessions reported per policy domain by result: successful or failed", "domain", "result"),
 		tlsLastReport: d("tlsrpt", "last_report_timestamp_seconds",
@@ -130,7 +134,7 @@ func (c *snapshotCollector) Describe(ch chan<- *prometheus.Desc) {
 	for _, d := range []*prometheus.Desc{
 		c.totalReports, c.totalMessages, c.compliantMessages, c.complianceRate, c.uniqueIPs, c.uniqueDomains,
 		c.messagesByDomain, c.complianceByDomain, c.reportsByOrg, c.messagesByDisposition, c.spfResults, c.dkimResults,
-		c.messagesByClass, c.lastReport, c.lastUnaligned, c.lastUnauthenticated,
+		c.messagesByClass, c.lastReport, c.lastUnaligned, c.lastUnauthenticated, c.cleanReportDays,
 		c.tlsSessions, c.tlsLastReport, c.tlsLastFailure, c.tlsFailuresByType,
 	} {
 		ch <- d
@@ -169,6 +173,9 @@ func (c *snapshotCollector) Collect(ch chan<- prometheus.Metric) {
 		gauge(c.lastReport, float64(d.LastReport), d.Domain)
 		gauge(c.lastUnaligned, float64(d.LastUnaligned), d.Domain)
 		gauge(c.lastUnauthenticated, float64(d.LastUnauthenticated), d.Domain)
+		if d.Domain != OtherLabel && d.Domain != "" {
+			gauge(c.cleanReportDays, float64(d.ConsecutiveCleanReportDays), d.Domain)
+		}
 	}
 	for org, n := range s.Orgs {
 		gauge(c.reportsByOrg, float64(n), org)

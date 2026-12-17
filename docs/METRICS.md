@@ -63,6 +63,11 @@ Read from the store at each refresh, so they survive a restart. Timestamps are t
 | `parse_dmarc_dmarc_last_report_timestamp_seconds`          | Gauge | domain        | End of the newest DMARC report for the domain                                                                                |
 | `parse_dmarc_dmarc_last_unaligned_timestamp_seconds`       | Gauge | domain        | End of the newest report with an unaligned record                                                                            |
 | `parse_dmarc_dmarc_last_unauthenticated_timestamp_seconds` | Gauge | domain        | End of the newest report with an unauthenticated record                                                                      |
+| `parse_dmarc_dmarc_consecutive_clean_report_days`          | Gauge | domain        | Consecutive complete days with only passing mail through the newest report, capped at 90                                     |
+
+The count uses the [reported periods](https://www.rfc-editor.org/rfc/rfc9990.html#section-3.1.1.4), independent of arrival and scrape times. Each UTC date needs at least one nonempty daily report beginning at midnight and ending at 23:59:59 or the next midnight. Multiple reports for a date count once. Partial, off-midnight, empty and multi-day reports cannot establish daily coverage. A failure from **any** receiver, even in a shorter or longer report, interrupts coverage through the end of its period. Inconsistent totals or incomplete record classifications also interrupt it.
+
+The count walks back from the newest reported period to the first missing or failed day. A late report can fill a gap or shorten the count on the next refresh. The aggregate label `other` has no coverage series. Check freshness separately, since the count stays unchanged if reporting stops.
 
 ### TLS-RPT
 
@@ -187,14 +192,14 @@ systemctl restart grafana-server
 | **Overview - Golden Signals**      | Compliance rate, total messages, reports count, time since last fetch                                                                                                          |
 | **DMARC Authentication Results**   | SPF/DKIM pass rates, disposition breakdown, per-domain compliance                                                                                                              |
 | **Report Sources & Organizations** | Top reporting organizations (Google, Microsoft, etc.), messages by domain                                                                                                      |
-| **Domain Posture**                 | Per domain: time since the last report, days since the last unaligned and the last unauthenticated record (`never` when there was none), messages by class                     |
+| **Domain Posture**                 | Per domain: report age, consecutive clean report days, days since unaligned and unauthenticated mail, and messages by class                                                    |
 | **TLS-RPT**                        | TLS sessions per policy domain, failed sessions by result type, time since the last TLS-RPT report and the last failed session per policy domain (`never` when there was none) |
 | **IMAP & Fetch Operations**        | Connection health, fetch cycle monitoring, latency heatmaps                                                                                                                    |
 | **Error Tracking**                 | Parse errors, storage errors, S3 archive errors, fetch failures                                                                                                                |
 | **HTTP Server**                    | Request rates, latency percentiles, error rates                                                                                                                                |
 | **Go Runtime**                     | Goroutines, memory usage, GC stats, CPU usage                                                                                                                                  |
 
-The days since the last unaligned record turn green at 14, the wait the `DMARCReadyForStricterPolicy` alert below uses; within 2 days they are red, as the `DMARCUnalignedSender` alert fires.
+**Consecutive Clean Report Days** shows current reports less than two days old and turns green at 14 days. Treat this as a prompt to review authorized sending paths before changing policy. A report with SPF or DKIM passing only for another domain can reflect spoofing, forwarding or a misconfigured service. Compare the source IP, envelope sender and signing domains with the From domain and trusted original headers when available. Never authorize an unknown source based on a report alone.
 
 ### PostgreSQL dashboard
 
@@ -348,9 +353,6 @@ groups:
           summary: "No recent DMARC report fetch"
           description: "Last fetch was {{ humanizeDuration $value }} ago"
 
-      # A sender passes SPF or DKIM, but not for your domain: a service
-      # sending on your behalf without alignment, or a forwarder. These are
-      # the records to fix before p=quarantine or p=reject.
       - alert: DMARCUnalignedSender
         expr: |
           parse_dmarc_dmarc_last_unaligned_timestamp_seconds > 0
@@ -359,7 +361,10 @@ groups:
           severity: warning
         annotations:
           summary: "Unaligned mail for {{ $labels.domain }}"
-          description: "A report ending {{ $value | humanizeTimestamp }} counts mail that passed SPF or DKIM for another domain"
+          description: >-
+            Check the source, aligned domains and original headers for spoofing,
+            forwarding or a misconfigured authorized sender. Do not add an
+            unknown source to SPF.
 
       # Reports usually arrive daily from every large receiver your mail
       # reaches. Silence means the rua address, the mail filter or the
@@ -371,16 +376,16 @@ groups:
         annotations:
           summary: "No DMARC report for {{ $labels.domain }} in 3 days"
 
-      # Days without an unaligned record: the evidence for tightening the
-      # policy, for example 14 days before moving to p=quarantine.
       - alert: DMARCReadyForStricterPolicy
         expr: |
-          (time() - parse_dmarc_dmarc_last_unaligned_timestamp_seconds > 14 * 86400)
+          parse_dmarc_dmarc_consecutive_clean_report_days{domain!="",domain!="other"} >= 14
+          and (parse_dmarc_dmarc_last_report_timestamp_seconds <= time())
           and (time() - parse_dmarc_dmarc_last_report_timestamp_seconds < 2 * 86400)
         labels:
           severity: info
         annotations:
-          summary: "{{ $labels.domain }} has had 14 days of aligned mail"
+          summary: "{{ $labels.domain }} has at least 14 consecutive clean DMARC report days"
+          description: "Verify each authorized sending path before changing policy."
 
       # A sending MTA could not deliver over TLS under your MTA-STS or DANE
       # policy: an expired certificate, a policy it could not fetch, an MX

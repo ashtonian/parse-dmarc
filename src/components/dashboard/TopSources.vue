@@ -21,7 +21,7 @@ const share = (part, source) =>
   source.count > 0 ? (part / source.count) * 100 + "%" : "0%";
 
 const UNALIGNED_HINT =
-  "SPF or DKIM passed for another domain: a service sending without alignment, or a forwarder";
+  "SPF or DKIM passed for another domain. Check for spoofing, forwarding or a misconfigured authorized sender.";
 const UNAUTHENTICATED_HINT = "Neither SPF nor DKIM passed";
 </script>
 

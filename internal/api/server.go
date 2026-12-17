@@ -397,14 +397,15 @@ func (s *Server) snapshot(ctx context.Context) (metrics.Snapshot, error) {
 	}
 	for _, d := range domains {
 		domain := metrics.DomainSnapshot{
-			Domain:                  d.Domain,
-			Messages:                d.TotalMessages,
-			CompliantMessages:       d.CompliantMessages,
-			UnalignedMessages:       d.UnalignedMessages,
-			UnauthenticatedMessages: d.UnauthenticatedMessages,
-			LastReport:              d.LastReport,
-			LastUnaligned:           d.LastUnaligned,
-			LastUnauthenticated:     d.LastUnauthenticated,
+			Domain:                     d.Domain,
+			Messages:                   d.TotalMessages,
+			CompliantMessages:          d.CompliantMessages,
+			UnalignedMessages:          d.UnalignedMessages,
+			UnauthenticatedMessages:    d.UnauthenticatedMessages,
+			LastReport:                 d.LastReport,
+			LastUnaligned:              d.LastUnaligned,
+			LastUnauthenticated:        d.LastUnauthenticated,
+			ConsecutiveCleanReportDays: d.ConsecutiveCleanReportDays,
 		}
 		snap.Domains = append(snap.Domains, domain)
 	}

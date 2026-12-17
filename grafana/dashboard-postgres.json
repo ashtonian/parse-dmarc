@@ -675,7 +675,7 @@
         "type": "grafana-postgresql-datasource",
         "uid": "${datasource}"
       },
-      "description": "Sources whose mail passed SPF or DKIM for a domain other than the From domain: a service sending on the domain's behalf without alignment, or a forwarder. The SPF and DKIM columns name the domains that passed. The PTR shows only when it resolves back to the address.",
+      "description": "Sources whose mail passed SPF or DKIM for a domain other than the From domain: check for spoofing, forwarding or a misconfigured authorized sender. The SPF and DKIM columns name the domains that passed. The PTR shows only when it resolves back to the address.",
       "fieldConfig": {
         "defaults": {
           "custom": {

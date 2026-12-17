@@ -430,9 +430,10 @@ type DomainStats struct {
 	// LastReport is the end of the newest report for the domain;
 	// LastUnaligned and LastUnauthenticated the end of the newest report
 	// with such a record, 0 for none. Unix seconds.
-	LastReport          int64 `json:"last_report"`
-	LastUnaligned       int64 `json:"last_unaligned"`
-	LastUnauthenticated int64 `json:"last_unauthenticated"`
+	LastReport                 int64 `json:"last_report"`
+	LastUnaligned              int64 `json:"last_unaligned"`
+	LastUnauthenticated        int64 `json:"last_unauthenticated"`
+	ConsecutiveCleanReportDays int   `json:"consecutive_clean_report_days"`
 }
 
 // OrgStats holds statistics for a reporting organization
@@ -456,24 +457,57 @@ type AuthResultStats struct {
 // GetDomainStats returns statistics grouped by domain
 func (s *Storage) GetDomainStats(ctx context.Context) ([]DomainStats, error) {
 	rows, err := s.query(ctx, s.db, `
-		SELECT r.domain,
-		       COALESCE(SUM(r.total_messages), 0),
-		       COALESCE(SUM(r.compliant_messages), 0),
-		       COALESCE(MAX(r.date_end), 0),
-		       COALESCE(SUM(c.unaligned), 0),
-		       COALESCE(SUM(c.unauthenticated), 0),
-		       COALESCE(MAX(CASE WHEN c.unaligned > 0 THEN r.date_end END), 0),
-		       COALESCE(MAX(CASE WHEN c.unauthenticated > 0 THEN r.date_end END), 0)
-		FROM reports r
-		LEFT JOIN (
+		WITH classes AS (
 			SELECT report_id,
+			       SUM(count) AS recorded,
+			       MIN(CASE WHEN auth_class = 'pass' AND count > 0 THEN 1 ELSE 0 END) AS all_pass,
 			       SUM(CASE WHEN auth_class = 'unaligned' THEN count ELSE 0 END) AS unaligned,
 			       SUM(CASE WHEN auth_class = 'unauthenticated' THEN count ELSE 0 END) AS unauthenticated
 			FROM records
 			GROUP BY report_id
-		) c ON c.report_id = r.id
-		GROUP BY r.domain
-		ORDER BY r.domain
+		), stats AS (
+			SELECT r.domain,
+			       COALESCE(SUM(r.total_messages), 0) AS messages,
+			       COALESCE(SUM(r.compliant_messages), 0) AS compliant,
+			       MAX(r.date_end) AS last_report,
+			       COALESCE(SUM(c.unaligned), 0) AS unaligned,
+			       COALESCE(SUM(c.unauthenticated), 0) AS unauthenticated,
+			       COALESCE(MAX(CASE WHEN c.unaligned > 0 THEN r.date_end END), 0) AS last_unaligned,
+			       COALESCE(MAX(CASE WHEN c.unauthenticated > 0 THEN r.date_end END), 0) AS last_unauthenticated,
+			       -- Older writers may leave auth_class unset. Require agreement
+			       -- between the report totals and the records for every receiver.
+			       COALESCE(MAX(CASE WHEN r.total_messages = r.compliant_messages
+			                          AND r.total_messages = COALESCE(c.recorded, 0)
+			                          AND COALESCE(c.all_pass, 1) = 1
+			                         THEN NULL ELSE r.date_end END), 0) AS last_failure
+			FROM reports r
+			LEFT JOIN classes c ON c.report_id = r.id
+			GROUP BY r.domain
+		), days AS (
+			-- Receivers end a UTC day at 23:59:59 or the next midnight.
+			-- A failure from any receiver rules out every day it could cover.
+			SELECT DISTINCT r.domain, (s.last_report - 1) / 86400 - r.date_begin / 86400 AS age
+			FROM stats s
+			JOIN reports r ON r.domain = s.domain
+			WHERE r.date_begin >= s.last_failure
+			  AND r.date_begin % 86400 = 0 AND r.date_end - r.date_begin IN (86399, 86400)
+			  AND r.total_messages > 0
+			  AND r.date_begin / 86400 > (s.last_report - 1) / 86400 - 90
+		), ranked AS (
+			SELECT domain, age, ROW_NUMBER() OVER (PARTITION BY domain ORDER BY age) AS ordinal
+			FROM days
+		), coverage AS (
+			-- From the newest report backwards, these diverge at the first gap.
+			SELECT domain, COUNT(*) AS clean_days
+			FROM ranked
+			WHERE age = ordinal - 1
+			GROUP BY domain
+		)
+		SELECT s.domain, s.messages, s.compliant, s.last_report, s.unaligned, s.unauthenticated,
+		       s.last_unaligned, s.last_unauthenticated, COALESCE(c.clean_days, 0)
+		FROM stats s
+		LEFT JOIN coverage c ON c.domain = s.domain
+		ORDER BY s.domain
 	`)
 	if err != nil {
 		err = fmt.Errorf("query domain stats: %w", err)
@@ -485,7 +519,8 @@ func (s *Storage) GetDomainStats(ctx context.Context) ([]DomainStats, error) {
 	for rows.Next() {
 		var ds DomainStats
 		err = rows.Scan(&ds.Domain, &ds.TotalMessages, &ds.CompliantMessages, &ds.LastReport,
-			&ds.UnalignedMessages, &ds.UnauthenticatedMessages, &ds.LastUnaligned, &ds.LastUnauthenticated)
+			&ds.UnalignedMessages, &ds.UnauthenticatedMessages, &ds.LastUnaligned, &ds.LastUnauthenticated,
+			&ds.ConsecutiveCleanReportDays)
 		if err != nil {
 			err = fmt.Errorf("scan domain stats row: %w", err)
 			return nil, err
