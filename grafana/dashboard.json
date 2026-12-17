@@ -1323,7 +1323,7 @@
       },
       "gridPos": {
         "h": 6,
-        "w": 8,
+        "w": 6,
         "x": 0,
         "y": 32
       },
@@ -1365,7 +1365,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Days since the end of the newest report with an unaligned record (SPF or DKIM passed, but for another domain): a service sending on the domain's behalf without alignment, or a forwarder. Days without one are the evidence for a stricter policy.",
+      "description": "Time since a report counted mail that passed SPF or DKIM for an unrelated domain. Check for spoofing, forwarding or a misconfigured authorized sender. A missing failure gives no evidence of coverage.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1376,9 +1376,9 @@
             {
               "options": {
                 "-1": {
-                  "color": "green",
+                  "color": "blue",
                   "index": 0,
-                  "text": "never"
+                  "text": "none reported"
                 }
               },
               "type": "value"
@@ -1392,12 +1392,8 @@
                 "value": null
               },
               {
-                "color": "yellow",
+                "color": "blue",
                 "value": 2
-              },
-              {
-                "color": "green",
-                "value": 14
               }
             ]
           },
@@ -1407,8 +1403,8 @@
       },
       "gridPos": {
         "h": 6,
-        "w": 8,
-        "x": 8,
+        "w": 6,
+        "x": 6,
         "y": 32
       },
       "id": 39,
@@ -1449,7 +1445,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Days since the end of the newest report with an unauthenticated record (neither SPF nor DKIM passed): spoofing, or a sender that is not set up at all.",
+      "description": "Time since a report counted mail that passed neither SPF nor DKIM. Check for spoofing, forwarding or a misconfigured authorized sender. A missing failure gives no evidence of coverage.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1460,9 +1456,9 @@
             {
               "options": {
                 "-1": {
-                  "color": "green",
+                  "color": "blue",
                   "index": 0,
-                  "text": "never"
+                  "text": "none reported"
                 }
               },
               "type": "value"
@@ -1476,12 +1472,8 @@
                 "value": null
               },
               {
-                "color": "yellow",
+                "color": "blue",
                 "value": 2
-              },
-              {
-                "color": "green",
-                "value": 14
               }
             ]
           },
@@ -1491,8 +1483,8 @@
       },
       "gridPos": {
         "h": 6,
-        "w": 8,
-        "x": 16,
+        "w": 6,
+        "x": 12,
         "y": 32
       },
       "id": 40,
@@ -1526,6 +1518,76 @@
         }
       ],
       "title": "Days Since Last Unauthenticated Record",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Consecutive complete days of DMARC reports with aligned mail only, up to 90. Gaps and failures interrupt the count. Only domains with a report ending in the last two days appear. Verify every sending path before changing policy.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "decimals": 0,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 14
+              }
+            ]
+          },
+          "unit": "suffix: days"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 6,
+        "x": 18,
+        "y": 32
+      },
+      "id": 47,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showPercentChange": false,
+        "textMode": "value_and_name",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "expr": "parse_dmarc_dmarc_consecutive_clean_report_days{instance=~\"$instance\", domain=~\"$domain\"} and (parse_dmarc_dmarc_last_report_timestamp_seconds{instance=~\"$instance\", domain=~\"$domain\"} <= time()) and (time() - parse_dmarc_dmarc_last_report_timestamp_seconds{instance=~\"$instance\", domain=~\"$domain\"} < 2 * 86400)",
+          "legendFormat": "{{domain}}",
+          "range": false,
+          "refId": "A",
+          "instant": true
+        }
+      ],
+      "title": "Consecutive Clean Report Days",
       "type": "stat"
     },
     {

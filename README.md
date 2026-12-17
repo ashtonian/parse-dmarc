@@ -42,7 +42,7 @@ When your DMARC record carries a `rua=` address, mail receivers such as Google, 
 - Stores everything in one SQLite file. No database server, no JVM.
 - Shows pass rate, message volume, unaligned and unauthenticated mail, the top sending sources with the sender each address is attributed to, and a TLS-RPT view of sessions and failure types per policy domain, and opens any report down to its raw records.
 - Generates your `_dmarc` TXT record from a form.
-- Exposes 37 Prometheus metrics, including per-domain freshness and failure timestamps to alert on, and ships a Grafana dashboard.
+- Exposes 38 Prometheus metrics, including consecutive clean report days, freshness and failure timestamps per domain, and ships a Grafana dashboard.
 - Serves an MCP server, so an AI assistant can query your reports.
 - Dark mode. One static binary in a minimal container image.
 
@@ -215,7 +215,7 @@ JMAP (RFC 8620, RFC 8621) replaces IMAP for providers that offer it with scoped 
 
 ## Metrics, Grafana and MCP
 
-`/metrics` is on by default: 37 metrics covering fetch cycles, IMAP connections, parse, store and archive errors, compliance rate overall and per domain, messages per domain by class, the newest report and the newest unaligned or unauthenticated record per domain, TLS-RPT sessions and failure types, SPF and DKIM result counts, and HTTP latency. `grafana/dashboard.json` is a ready dashboard for them, and `grafana/dashboard-postgres.json` drills into the reports of a PostgreSQL database. The full list, a Prometheus Operator `ServiceMonitor`, alert rules and a compose stack with Prometheus and Grafana are in [docs/METRICS.md](docs/METRICS.md).
+`/metrics` is on by default: 38 metrics covering fetch cycles, IMAP connections, parse, store and archive errors, compliance rate overall and per domain, messages per domain by class, consecutive clean report days and the newest report, unaligned record and unauthenticated record per domain, TLS-RPT sessions and failure types, SPF and DKIM result counts, and HTTP latency. `grafana/dashboard.json` is a ready dashboard for them, and `grafana/dashboard-postgres.json` drills into the reports of a PostgreSQL database. The full list, a Prometheus Operator `ServiceMonitor`, alert rules and a compose stack with Prometheus and Grafana are in [docs/METRICS.md](docs/METRICS.md).
 
 `parse-dmarc --mcp` exposes the same data to an AI assistant over the Model Context Protocol: thirteen tools, from `get_statistics` to `parse_tlsrpt_report`, over stdio or HTTP with optional OAuth2. Setup and the tool list are in [docs/MCP.md](docs/MCP.md).
 

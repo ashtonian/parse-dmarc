@@ -50,18 +50,20 @@ type Option func(*Server)
 // WithShutdownTimeout bounds how long in-flight requests may finish on
 // shutdown before their connections are closed.
 func WithShutdownTimeout(d time.Duration) Option {
-	return func(s *Server) {
+	option := func(s *Server) {
 		if d > 0 {
 			s.shutdownTimeout = d
 		}
 	}
+	return option
 }
 
 // WithCORSAllowedOrigins lets the listed origins (comma-separated, or "*")
 // read the API from another origin, as a dashboard pointed at a remote API
 // endpoint does. Without it the API sends no CORS headers.
 func WithCORSAllowedOrigins(list string) Option {
-	return func(s *Server) { s.cors = parseCORSOrigins(list) }
+	option := func(s *Server) { s.cors = parseCORSOrigins(list) }
+	return option
 }
 
 // NewServer creates a new API server
@@ -147,9 +149,10 @@ func (s *Server) Start(ctx context.Context) error {
 	go func() { served <- server.ListenAndServe() }()
 
 	select {
-	case err := <-served:
-		if err != nil && err != http.ErrServerClosed {
-			return fmt.Errorf("HTTP server listen on %s: %w", s.addr, err)
+	case serveErr := <-served:
+		if serveErr != nil && serveErr != http.ErrServerClosed {
+			err = fmt.Errorf("HTTP server listen on %s: %w", s.addr, serveErr)
+			return err
 		}
 		return nil
 	case <-ctx.Done():
@@ -160,9 +163,11 @@ func (s *Server) Start(ctx context.Context) error {
 	s.log.Info().Dur("timeout", s.shutdownTimeout).Msg("shutting down server")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), s.shutdownTimeout)
 	defer cancel()
-	if err := server.Shutdown(shutdownCtx); err != nil {
+	err = server.Shutdown(shutdownCtx)
+	if err != nil {
 		_ = server.Close()
-		return fmt.Errorf("HTTP server shutdown: %w", err)
+		err = fmt.Errorf("HTTP server shutdown: %w", err)
+		return err
 	}
 	return nil
 }
@@ -180,7 +185,7 @@ const (
 // newHTTPServer builds the dashboard server with the same slow-client bounds
 // the MCP server applies.
 func newHTTPServer(addr string, handler http.Handler) *http.Server {
-	return &http.Server{
+	server := &http.Server{
 		Addr:           addr,
 		Handler:        handler,
 		ReadTimeout:    readTimeout,
@@ -188,6 +193,7 @@ func newHTTPServer(addr string, handler http.Handler) *http.Server {
 		IdleTimeout:    idleTimeout,
 		MaxHeaderBytes: maxHeaderBytes,
 	}
+	return server
 }
 
 // corsMiddleware answers cross-origin requests only from the configured
@@ -195,7 +201,7 @@ func newHTTPServer(addr string, handler http.Handler) *http.Server {
 // page a user opens read the reports of a dashboard their browser can
 // reach, loopback and LAN included.
 func (s *Server) corsMiddleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
 		if origin == "" || !s.cors.allows(origin) {
 			next.ServeHTTP(w, r)
@@ -217,6 +223,7 @@ func (s *Server) corsMiddleware(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+	return handler
 }
 
 // corsPolicy is the set of origins allowed to read the API cross-origin.
@@ -242,7 +249,19 @@ func parseCORSOrigins(list string) corsPolicy {
 }
 
 func (p corsPolicy) allows(origin string) bool {
-	return p.any || p.origins[strings.ToLower(origin)]
+	key := strings.ToLower(origin)
+	allowed := p.any || p.origins[key]
+	return allowed
+}
+
+func positiveQueryInt(r *http.Request, name string, fallback int) int {
+	query := r.URL.Query()
+	raw := query.Get(name)
+	value, err := strconv.Atoi(raw)
+	if err != nil || value <= 0 {
+		return fallback
+	}
+	return value
 }
 
 // handleReports returns a list of reports
@@ -252,24 +271,9 @@ func (s *Server) handleReports(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Parse pagination parameters
-	limit := 50
-	offset := 0
-
-	if limitStr := r.URL.Query().Get("limit"); limitStr != "" {
-		if l, err := strconv.Atoi(limitStr); err == nil && l > 0 {
-			limit = l
-		}
-	}
-	if limit > storage.MaxReportLimit {
-		limit = storage.MaxReportLimit
-	}
-
-	if offsetStr := r.URL.Query().Get("offset"); offsetStr != "" {
-		if o, err := strconv.Atoi(offsetStr); err == nil && o >= 0 {
-			offset = o
-		}
-	}
+	limit := positiveQueryInt(r, "limit", 50)
+	limit = min(limit, storage.MaxReportLimit)
+	offset := positiveQueryInt(r, "offset", 0)
 
 	reports, err := s.storage.GetReports(r.Context(), limit, offset)
 	if err != nil {
@@ -327,12 +331,7 @@ func (s *Server) handleTopSources(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	limit := 10
-	if limitStr := r.URL.Query().Get("limit"); limitStr != "" {
-		if l, err := strconv.Atoi(limitStr); err == nil && l > 0 {
-			limit = l
-		}
-	}
+	limit := positiveQueryInt(r, "limit", 10)
 
 	sources, err := s.storage.GetTopSourceIPs(r.Context(), limit)
 	if err != nil {
@@ -356,7 +355,9 @@ func (s *Server) handleVersion(w http.ResponseWriter, r *http.Request) {
 // writeJSON writes JSON response
 func (s *Server) writeJSON(w http.ResponseWriter, data interface{}) {
 	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(data); err != nil {
+	encoder := json.NewEncoder(w)
+	err := encoder.Encode(data)
+	if err != nil {
 		s.log.Error().Err(err).Msg("failed to encode JSON")
 	}
 }
@@ -395,16 +396,18 @@ func (s *Server) snapshot(ctx context.Context) (metrics.Snapshot, error) {
 		return snap, err
 	}
 	for _, d := range domains {
-		snap.Domains = append(snap.Domains, metrics.DomainSnapshot{
-			Domain:                  d.Domain,
-			Messages:                d.TotalMessages,
-			CompliantMessages:       d.CompliantMessages,
-			UnalignedMessages:       d.UnalignedMessages,
-			UnauthenticatedMessages: d.UnauthenticatedMessages,
-			LastReport:              d.LastReport,
-			LastUnaligned:           d.LastUnaligned,
-			LastUnauthenticated:     d.LastUnauthenticated,
-		})
+		domain := metrics.DomainSnapshot{
+			Domain:                     d.Domain,
+			Messages:                   d.TotalMessages,
+			CompliantMessages:          d.CompliantMessages,
+			UnalignedMessages:          d.UnalignedMessages,
+			UnauthenticatedMessages:    d.UnauthenticatedMessages,
+			LastReport:                 d.LastReport,
+			LastUnaligned:              d.LastUnaligned,
+			LastUnauthenticated:        d.LastUnauthenticated,
+			ConsecutiveCleanReportDays: d.ConsecutiveCleanReportDays,
+		}
+		snap.Domains = append(snap.Domains, domain)
 	}
 
 	orgs, err := s.storage.GetOrgStats(ctx)
@@ -447,13 +450,14 @@ func (s *Server) snapshot(ctx context.Context) (metrics.Snapshot, error) {
 		return snap, err
 	}
 	for _, d := range tls.Domains {
-		snap.TLSDomains = append(snap.TLSDomains, metrics.TLSDomainSnapshot{
+		domain := metrics.TLSDomainSnapshot{
 			Domain:      d.PolicyDomain,
 			Successful:  d.SuccessfulSessions,
 			Failed:      d.FailedSessions,
 			LastReport:  d.LastReport,
 			LastFailure: d.LastFailure,
-		})
+		}
+		snap.TLSDomains = append(snap.TLSDomains, domain)
 	}
 	snap.TLSFailureTypes = map[string]int64{}
 	for _, f := range tls.FailureTypes {
